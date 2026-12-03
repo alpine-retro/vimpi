@@ -1,0 +1,5 @@
+test/last-result.txt
+*.swp
+*.swo
+.DS_Store
+vimpi-*.zip

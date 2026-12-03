@@ -1,0 +1,350 @@
+*vimpi.txt*  pi, the minimal coding agent, inside Vim
+
+==============================================================================
+CONTENTS                                                     *vimpi-contents*
+
+1. Introduction ........................................... |vimpi-intro|
+2. Requirements ........................................... |vimpi-require|
+3. Installation ........................................... |vimpi-install|
+4. Quick start ............................................ |vimpi-start|
+5. Commands ............................................... |vimpi-commands|
+6. Slash commands ......................................... |vimpi-slash|
+7. Configuration .......................................... |vimpi-config|
+8. Providers and models ................................... |vimpi-providers|
+9. Tools .................................................. |vimpi-tools|
+10. Sessions .............................................. |vimpi-sessions|
+11. Compatibility notes ................................... |vimpi-compat|
+12. Security .............................................. |vimpi-security|
+13. Development ........................................... |vimpi-dev|
+
+==============================================================================
+1. INTRODUCTION                                              *vimpi-intro*
+
+vimpi is a Vim script port of pi, the minimal coding agent harness
+(https://pi.dev).  It gives you a chat buffer inside Vim or Neovim where a
+language model can read files, run shell commands, search the project and make
+edits, with the same tool names and semantics as pi: read, bash, edit, write,
+grep, find, ls.
+
+The implementation is plain legacy Vim script.  It does not use Lua, Vim9
+script, Python, Node.js or any plugin framework.  It runs on Vim 7.4.2367
+and later, Vim 8/9 and Neovim.
+
+What it keeps from pi:
+- the read/bash/edit/write/grep/find/ls tool set and their truncation rules;
+- exhaustive exact-text edits with unique, non-overlapping matches;
+- a sectioned system prompt with project instructions (AGENTS.md) and skills;
+- JSON sessions stored per project;
+- streaming responses and a tool loop with user approval for mutating tools;
+- OpenAI-compatible and Anthropic wire formats.
+
+What it does not have:
+- sub-agents, plan mode, extensions or TUI themes;
+- image input (read reports images but does not attach them);
+- the full pi package/extension ecosystem;
+- a built-in permission sandbox: it runs with your Vim's permissions.
+
+==============================================================================
+2. REQUIREMENTS                                          *vimpi-require*
+
+- Vim 7.4.2367 (the last 7.4 patch) or newer, Vim 9, or Neovim.  Vim must be
+  built with |+timers| for
+  non-blocking streaming.  Without +timers vimpi still works, but each request
+  blocks until the response is complete.
+- `curl` on PATH.  HTTP is performed by a background curl process.
+- A POSIX shell (`sh`) for curl and the bash tool.  Windows users need a sh
+  compatible environment (Git Bash, MSYS2, WSL) on PATH.
+- An API key for a provider, or a local OpenAI-compatible server.
+- Optional: `rg` (ripgrep) for .gitignore-aware grep/find.  Without it vimpi
+  falls back to grep and find.
+
+==============================================================================
+3. INSTALLATION                                           *vimpi-install*
+
+Using a plugin manager, add the repository as usual.  With Vim packages:
+
+    mkdir -p ~/.vim/pack/plugins/start
+    git clone <this-repo> ~/.vim/pack/plugins/start/vimpi
+
+With vim-plug:
+
+    Plug 'you/vimpi'
+
+Neovim with lazy.nvim:
+
+    { 'you/vimpi' }
+
+No setup call is required.  The plugin defines commands and autoload
+functions; the chat buffer is created on first use.
+
+==============================================================================
+4. QUICK START                                              *vimpi-start*
+
+1. Create a configuration file: >
+
+    :PiInit
+    :PiConfig
+
+2. Put a provider, model and API key in `~/.vimpi/config.json`: >
+
+    {
+      "provider": "openai",
+      "model": "gpt-4o-mini",
+      "api_key": "${OPENAI_API_KEY}"
+    }
+
+   Environment variables are expanded, so exporting OPENAI_API_KEY is enough.
+   For Anthropic use "provider": "anthropic"; the key is read from
+   ANTHROPIC_API_KEY.
+
+3. Open the chat: >
+
+    :Pi
+
+4. Type a request and press <CR>.  <C-j> inserts a newline.  <C-c> aborts a
+   running request.  `/help` lists local commands.
+
+` :Pi explain this repository ` opens the chat and sends the text in one step.
+` :PiAsk explain this repository ` does the same.
+
+==============================================================================
+5. COMMANDS                                               *vimpi-commands*
+
+:Pi [text]              Open the chat (or close it when already visible).
+                        With [text], open and send the text.
+:Pi!                    Start a new session.
+:PiAsk {text}           Open the chat and send {text}.
+:PiNew                  Start a new session without opening the chat.
+:PiSessions             Pick a saved session for the current directory.
+:PiModel [name]         Show or set the model for this session.
+:PiProvider [name]      Show or switch provider (openai, anthropic,
+                        openrouter, deepseek, google, groq, mistral, xai,
+                        ollama, lmstudio, custom).
+:PiTools                Show configuration summary.
+:PiConfig               Open the global configuration file.
+:PiInit                 Write an example configuration if none exists.
+:PiExport [path]        Export the transcript as Markdown.
+:PiAbort                Abort the running request (same as <C-c>).
+:PiRetry                Re-run the last user message after an error.
+:PiYolo                 Toggle automatic approval for all tools.
+:PiCd [dir]             Change working directory and start a session there.
+:PiReload               Reload configuration.
+:PiToolOutput           Open the last tool output in a scratch buffer.
+:PiVersion              Print the version.
+
+==============================================================================
+6. SLASH COMMANDS                                           *vimpi-slash*
+
+Inside the chat buffer:
+
+/help                   List commands.
+/new, /clear            New session.
+/sessions               Session picker.
+/model [name]           Show or set the model.
+/provider [name]        Show or switch provider.
+/config                 Edit configuration.
+/init                   Write example configuration.
+/tools                  Show tools and approval mode.
+/yolo                   Toggle auto approval.
+/abort                  Abort request.
+/retry                  Retry last user message.
+/export [path]          Export transcript.
+/cd [dir]               Change directory.
+/quit                   Close the chat.
+
+==============================================================================
+7. CONFIGURATION                                           *vimpi-config*
+
+Files are merged in this order (later wins):
+
+1. built-in defaults
+2. `$VIMPI_CONFIG`, or `~/.vimpi/config.json`
+3. `./.vimpi.json`
+4. `./.pi/vimpi.json`
+
+All files are JSON objects.  Unknown keys are preserved.  `${NAME}` inside
+string values is replaced by the environment variable NAME.
+
+Keys:
+
+provider        Provider name.  Default "openai".
+model           Model id.  Empty means the provider preset's model.
+base_url        API base URL.  Empty means the provider preset's URL.
+api_key         API key.  Prefer `${ENV_VAR}` over a literal secret.
+api_key_env     Environment variable to read when api_key is empty.
+headers         Extra HTTP headers, e.g. {"X-Foo": "bar"}.
+temperature     Sampling temperature (default 0.2).
+max_tokens      Maximum output tokens (default 4096).
+max_tokens_param  Request field for max_tokens (default "max_tokens";
+                set "max_completion_tokens" for some OpenAI models).
+timeout         curl timeout in seconds (default 300).
+max_tool_rounds Maximum tool/response rounds per user turn (default 50).
+auto_approve    List of tool names that never ask, e.g. ["bash"].
+auto_approve_all  Number/boolean: 1 approves every tool.
+tools           Enabled tools (default all seven).
+system_prompt   Extra instructions appended to the system prompt.
+system_prompt_override  Replace the entire system prompt.
+context_files   Project instruction files (default AGENTS.md and
+                .pi/AGENTS.md).  ~/.vimpi/AGENTS.md is always added.
+skills_dirs     Directories scanned for *.md skills (default .pi/skills and
+                ~/.vimpi/skills).
+resume          Resume the latest session for a directory (default 1).
+show_tool_output_lines  Tool output lines shown in the transcript (default 16).
+history_limit   Maximum messages sent to the provider (default 200).  The cut
+                starts at a user message so tool results are never orphaned.
+debug           Reserved.
+
+Example:
+
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-5",
+      "api_key": "${ANTHROPIC_API_KEY}",
+      "max_tokens": 8192,
+      "auto_approve": ["read", "ls", "grep", "find"],
+      "tools": ["read", "bash", "edit", "write", "grep", "find", "ls"]
+    }
+
+==============================================================================
+8. PROVIDERS AND MODELS                                 *vimpi-providers*
+
+Presets:
+
+openai      https://api.openai.com/v1          gpt-4o-mini
+anthropic   https://api.anthropic.com/v1       claude-sonnet-4-5
+openrouter  https://openrouter.ai/api/v1       anthropic/claude-sonnet-4.5
+deepseek    https://api.deepseek.com/v1        deepseek-chat
+google      .../v1beta/openai                  gemini-2.0-flash
+groq        https://api.groq.com/openai/v1     llama-3.3-70b-versatile
+mistral     https://api.mistral.ai/v1          mistral-large-latest
+xai         https://api.x.ai/v1                grok-2-latest
+ollama      http://localhost:11434/v1          qwen2.5-coder:7b
+lmstudio    http://localhost:1234/v1           local-model
+custom      no defaults; set base_url and model yourself
+
+Any OpenAI-compatible gateway works with provider "custom" (or any name)
+plus base_url.  Anthropic-compatible gateways can set `"api": "anthropic"`
+in the configuration object.
+
+vimpi uses the streaming chat completions API for OpenAI-compatible
+providers and the streaming Messages API for Anthropic.  If a server ignores
+stream=true and returns one JSON document, vimpi detects that and renders it
+in one pass.
+
+==============================================================================
+9. TOOLS                                                     *vimpi-tools*
+
+read    Read a text file with offset/limit.  2000 lines / 50KB cap, with a
+        continuation notice.  Images are reported but not attached.
+bash    Run a shell command in the project directory.  Captures stderr and
+        the exit code; keeps the last 2000 lines / 50KB and saves the full
+        output to a temp file when truncated.  Optional per-call timeout uses
+        timeout(1) or gtimeout(1) when available.
+edit    One or more exact oldText/newText replacements.  Each oldText must be
+        unique in the original file and edits must not overlap; the file is
+        normalized for CRLF and written back with its original endings.
+write   Create or overwrite a file, creating parent directories.
+grep    Search file contents, with glob, case, literal and context options.
+        Uses ripgrep when available (respecting .gitignore).  100 matches /
+        50KB cap, 500 characters per line.
+find    Find files by glob, relative to the search directory.  Uses
+        ripgrep --files when available.
+ls      List a directory alphabetically with '/' suffixes for directories,
+        including dotfiles.  500 entries / 50KB cap.
+
+Read-only tools (read, ls, grep, find) never ask for approval.  Mutating tools
+(bash, edit, write) show an inputlist prompt unless auto_approve or
+auto_approve_all covers them.  Choosing "Allow all" turns on auto_approve_all
+for the session.
+
+All tools run synchronously.  A long bash command freezes the editor until it
+returns; use the optional timeout field and prefer targeted commands.
+
+==============================================================================
+10. SESSIONS                                              *vimpi-sessions*
+
+Sessions are stored as JSON under:
+
+    ~/.vimpi/sessions/<sanitized-cwd>-<checksum>/<id>.json
+
+Set $VIMPI_HOME to relocate the entire data directory (useful for tests and
+for keeping work and personal histories apart).
+
+Each file contains the canonical OpenAI-style message array, so it can be
+exported or processed by other tools.  `:PiExport` writes a Markdown
+transcript.  `:PiSessions` lists sessions for the current working directory.
+
+Sessions are saved after every user message, assistant message and tool
+result.  Writes are atomic (temp file + rename).
+
+==============================================================================
+11. COMPATIBILITY NOTES                                  *vimpi-compat*
+
+- Legacy Vim script only: no lambdas, no method chaining, no :def, no
+  Vim9 script, no Lua.  Dictionary funcref calls and `function()` are used
+  throughout.
+- JSON uses json_decode()/json_encode() when available and a built-in parser
+  and encoder otherwise (Vim builds without |json_decode()|).
+- HTTP uses curl plus timer polling, not +job or Neovim jobs, so the same code
+  runs everywhere.  Without +timers it falls back to a blocking request.
+- Buffer updates use appendbufline()/setbufline() when available.  On Vim 7.4
+  they are emulated by briefly hopping to the chat window unless Insert mode
+  is active; in that case the transcript is re-rendered on the next open.
+- The chat is a scratch buffer named `vimpi-chat`, one tab with a single
+  buffer.  Closing the tab does not delete the session.
+- Prompts are rendered with Unicode glyphs when 'encoding' is utf-8, with
+  ASCII fallbacks otherwise.
+- See |vimpi-dev| for the test commands.
+
+Known differences from pi:
+- No image attachments, extension API, sub-agents, plan mode or themes.
+- No automatic context compaction; history is capped by history_limit and
+  the cut is aligned to user messages.
+- Approval is an inputlist prompt, not a TUI selector.
+- Tool execution is synchronous, so a hanging command blocks the editor until
+  its timeout (if any).
+
+==============================================================================
+12. SECURITY                                              *vimpi-security*
+
+vimpi is not a sandbox.  Tools run with the permissions of the Vim process.
+A model can read any file you can read and run any command you can run when
+you approve it (or automatically if auto_approve_all is on).
+
+- Keep auto_approve_all off in untrusted repositories.
+- Do not put literal API keys in a project `.vimpi.json` that may be
+  committed.  Use `${ENV_VAR}` or the global config file.
+- The request body and headers (including the API key) are written to a
+  private temp directory for curl and deleted when the request finishes.
+  If Vim is killed mid-request, remove the leftover `*-vimpi` temp directory.
+- Project instruction files (AGENTS.md) and skills are untrusted input from
+  the repository; they can contain prompt injection.  Review them like code.
+
+==============================================================================
+13. DEVELOPMENT                                              *vimpi-dev*
+
+Layout:
+
+    plugin/vimpi.vim        commands and default highlights
+    autoload/vimpi.vim      stable entry points (version, statusline, ...)
+    autoload/vimpi/*.vim    config, json, http, providers, agent, tools, ui
+    syntax/vimpi.vim        transcript highlighting
+    test/run.vim            headless unit tests
+    test/e2e.vim            headless end-to-end driver
+    test/e2e.sh             starts the mock and runs the driver
+    test/mock_server.py     OpenAI-compatible mock for end-to-end tests
+
+Run the unit tests:
+
+    ./test/run.sh
+
+Run the end-to-end test against the mock server (requires curl and python3):
+
+    ./test/e2e.sh
+    ./test/e2e.sh --approve    also exercise the bash approval prompt
+
+Both scripts use `vim -Nu NONE` and a temporary $VIMPI_HOME.  To run them with
+another editor, set VIMPI_TEST_VIM to its path.  The suite is exercised with
+Vim 7.4.2367, Vim 9.1 and Neovim 0.11.0.
+
+ vim:tw=78:ts=8:ft=help:norl:
